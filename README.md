@@ -49,7 +49,7 @@ The app is deployed and publicly accessible. You can try the full journey in abo
 
 **Infrastructure**
 - Docker Compose for local Postgres and Redis
-- Deployed on Render (API and static frontend), Upstash (Redis)
+- Deployed on Render (API, static frontend, Postgres, Key Value for Redis)
 
 ---
 
@@ -194,7 +194,7 @@ This runs the full backend test suite (96 tests covering auth, sessions, rate li
 
 ## Deployment
 
-The app is deployed on Render (API as a web service, frontend as a static site) with Upstash for Redis. The complete, step-by-step deployment guide, including creating each service, setting every environment variable, and wiring cross-origin access, is in [`DEPLOYMENT.md`](DEPLOYMENT.md).
+The app is deployed on Render (API as a web service, frontend as a static site) with Render Postgres and Render Key Value (Redis). The complete, step-by-step deployment guide, including creating each service, setting every environment variable, and wiring cross-origin access, is in [`DEPLOYMENT.md`](DEPLOYMENT.md).
 
 ---
 

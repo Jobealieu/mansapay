@@ -1,7 +1,7 @@
 # Deploying MansaPay
 
-Step-by-step guide to get MansaPay running publicly on Render's free tier,
-with Redis on Upstash. Written for someone who has never deployed
+Step-by-step guide to get MansaPay running publicly on Render's free tier
+(API, frontend, Postgres and Redis all on Render). Written for someone who has never deployed
 anything before — every field you need to fill in is spelled out, along
 with where its value comes from.
 
@@ -19,7 +19,7 @@ Browser
   └──► Render Web Service (apps/api)  ── the Express server, always running (or asleep - see below)
            │
            ├──► Render PostgreSQL     ── the database
-           └──► Upstash Redis (rediss://) ── sessions, rate limits, OTP codes
+           └──► Render Key Value (Redis, redis://) ── sessions, rate limits, OTP codes
 ```
 
 The frontend and API are **different origins** in production (two different
@@ -31,7 +31,6 @@ API calls same-origin.
 
 - This repo pushed to a GitHub repository Render can access.
 - A free [Render](https://render.com) account.
-- A free [Upstash](https://upstash.com) account.
 - Node.js 20+ installed locally, just to run two `openssl` commands to
   generate secrets (Step 4).
 
@@ -40,21 +39,33 @@ repo.
 
 ---
 
-## Step 1: Create the Upstash Redis database
+## Step 1: Create the Render Key Value (Redis) instance
 
-1. Log into Upstash, click **Create Database**.
-2. Name it anything (e.g. `mansapay`). Pick a region close to where you'll
-   deploy the Render services in Step 5 (less latency between them).
-3. Type: **Regional** (not Global - Global is unnecessary here and costs
-   more once you're past the free tier).
-4. Once created, open the database and find the **Connection** section.
-   Copy the URL labeled **`rediss://...`** (note the double "s" - that's
-   TLS. Do not use the plain `redis://` one if both are shown).
-5. Save this value somewhere - it's your `REDIS_URL` for Step 5.
+1. In the Render dashboard, click **New +** → **Key Value**.
+2. Name it anything (e.g. `mansapay-redis`). Pick the **Free** plan.
+3. Pick a region - use the **same region** you'll pick for the Web Service
+   in Step 3, so they can talk over Render's private network.
+4. **Maxmemory Policy**: `noeviction`. This app stores OTP codes and rate
+   limit counters - silently evicting them under memory pressure would
+   break verification and loosen rate limits. With `noeviction`, a full
+   instance returns an error instead, which is the visible failure you want.
+5. Click **Create Key Value**. Once it's "Available", open its page and
+   find **Connections**. Copy the **Internal Key Value URL** - it looks
+   like `redis://red-xxxxxxxxxxxxxxxxxxxx:6379` (plain `redis://`, no
+   password: it's only reachable from inside your Render workspace's
+   private network). Save it as your `REDIS_URL` for Step 3.
 
-Upstash's free tier is a shared, low-throughput instance. It's enough for
-this app's rate limiting and OTP storage; nothing to configure beyond
-grabbing the URL.
+**Know this going in:** the free Key Value plan keeps data in memory only
+(no persistence). A restart of the instance wipes it - logged-in sessions,
+pending OTP codes and rate limit counters are lost, and users simply log
+in / request a new code again. Nothing permanent (users, wallets,
+transactions) lives in Redis; that's all in Postgres.
+
+> This project originally used Upstash for Redis. Upstash deletes free
+> databases that go unused for a long period, which took the deployed app
+> down - Render Key Value keeps everything in one dashboard. The app
+> accepts either: `REDIS_URL` can be a plain `redis://` URL or a TLS
+> `rediss://` URL (e.g. Upstash) with no code changes.
 
 ---
 
@@ -122,7 +133,7 @@ fresh on the new empty database the next time the API starts (see the
 | `NODE_ENV` | `production` | Set this explicitly. Render does not set it for you, and several checks in this app (see `DEMO_MODE` below) key off it. |
 | `PORT` | *(leave unset)* | Render injects this automatically. Setting it yourself does nothing useful and risks a mismatch. |
 | `DATABASE_URL` | the Internal Database URL | Step 2 |
-| `REDIS_URL` | the `rediss://...` URL | Step 1 |
+| `REDIS_URL` | the Internal Key Value URL (`redis://red-...:6379`) | Step 1 |
 | `JWT_SECRET` | output of `openssl rand -base64 48` | Run that command locally, paste the output |
 | `WALLET_ENCRYPTION_KEY` | output of `openssl rand -hex 32` | Run that command locally, paste the output (must be exactly 64 hex characters) |
 | `AT_API_KEY` | any non-empty placeholder, e.g. `not-used-demo-mode` | See note below |
@@ -334,7 +345,7 @@ schema.
 | `NODE_ENV` | yes | Set to `production` |
 | `PORT` | no | Injected by Render - don't set it |
 | `DATABASE_URL` | yes | Render Postgres Internal URL |
-| `REDIS_URL` | yes | Upstash `rediss://` URL |
+| `REDIS_URL` | yes | Render Key Value Internal URL (`redis://...`), or any `rediss://` Redis URL |
 | `JWT_SECRET` | yes | `openssl rand -base64 48` |
 | `WALLET_ENCRYPTION_KEY` | yes | `openssl rand -hex 32` (64 hex chars) |
 | `AT_API_KEY` | yes | Real Africa's Talking key, or any placeholder if `SMS_DEV_MODE=true` |
@@ -377,6 +388,14 @@ schema.
 - **Postgres free database is gone / connection refused**: it expired.
   Create a new one (Step 2), update `DATABASE_URL`, redeploy - migrations
   will run fresh against the empty database automatically.
+- **Render emails "Exited with status 1" and the logs show
+  `getaddrinfo ENOTFOUND dpg-...`**: same cause - the free Postgres
+  expired and the API's startup migration can't reach it, so the process
+  exits before the server starts. Fix as above.
+- **Logs fill with `Redis client error ... ENOTFOUND <host>`**: the Redis
+  instance `REDIS_URL` points at no longer exists. Create a new one
+  (Step 1) and update `REDIS_URL`. `/health` will report
+  `"cache":"error"` with a 503 until then.
 
 ---
 
@@ -385,5 +404,5 @@ schema.
 Everything above only concerns the deployed environment. Local dev still
 works exactly as documented in `apps/web/README.md`'s "Demo setup" section
 and the root `DEMO.md`: `docker compose up`, `npm run migrate`,
-`npm run dev` in `apps/api` and `apps/web`. None of the Render/Upstash
+`npm run dev` in `apps/api` and `apps/web`. None of the Render
 configuration above is read or required locally.
